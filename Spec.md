@@ -18,6 +18,7 @@ address-guard 是一个基于人工智能的智能链上地址安全检测系统
 | abnormal_transactions | Array<String> | 异常活动交易哈希数组 |
 | created_at | DateTime | 记录创建时间 |
 | last_checked_at | DateTime | 最近一次检测时间 |
+| last_checked_blocks | Integer | 最近一次检测的区块高度 |
 
 **数据模型伪代码：**
 ```typescript
@@ -30,6 +31,7 @@ interface RiskAddress {
   abnormal_transactions: string[];
   created_at: Date;
   last_checked_at: Date;
+  last_checked_blocks: number;
 }
 ```
 
@@ -101,6 +103,7 @@ async function checkAddress(address: string): Promise<AddressCheckResult> {
       abnormal_activities: riskAddress.abnormal_activities,
       abnormal_transactions: riskAddress.abnormal_transactions,
       last_checked_at: riskAddress.last_checked_at,
+      last_checked_blocks: riskAddress.last_checked_blocks,
       action: riskAddress.risk_level === 'high' ? 'block' : 'warn'
     };
   }
@@ -129,8 +132,8 @@ async function analyzeTransactions(address: string, existingRiskAddress?: RiskAd
   let input_address_risk = balance < 0.1 ? 1 : 0;
   
   // 步骤2: 确定需要分析的交易历史范围
-  const startDate = existingRiskAddress ? existingRiskAddress.last_checked_at : null;
-  const transactions = await blockchainService.getTransactions(address, startDate);
+  const startBlock = existingRiskAddress ? existingRiskAddress.last_checked_blocks : 1;
+  const transactions = await blockchainService.getTransactions(address, startBlock);
   
   // 步骤3: AI 风险分析
   const aiScore = await aiService.analyzeAddressRisk(transactions);
@@ -174,6 +177,7 @@ async function analyzeTransactions(address: string, existingRiskAddress?: RiskAd
     existingRiskAddress.abnormal_activities = abnormal_activities;
     existingRiskAddress.abnormal_transactions = abnormal_transactions;
     existingRiskAddress.last_checked_at = now;
+    existingRiskAddress.last_checked_blocks = transactions.length > 0 ? transactions[0].blockNumber : 1;
     await existingRiskAddress.save();
   } else {
     // 创建新记录 - 采用直接写入模式
@@ -184,7 +188,8 @@ async function analyzeTransactions(address: string, existingRiskAddress?: RiskAd
       abnormal_activities, // 直接写入包含当前异常日期(如有)的数组
       abnormal_transactions, // 直接写入包含当前异常交易哈希(如有)的数组
       created_at: now,
-      last_checked_at: now
+      last_checked_at: now,
+      last_checked_blocks: transactions.length > 0 ? transactions[0].blockNumber : 1
     });
   }
   
@@ -211,6 +216,7 @@ async function analyzeTransactions(address: string, existingRiskAddress?: RiskAd
     abnormal_activities,
     abnormal_transactions,
     last_checked_at: now,
+    last_checked_blocks: transactions.length > 0 ? transactions[0].blockNumber : 1,
     action: riskLevel === 'medium' ? 'warn' : 'allow'
   };
 }
@@ -316,6 +322,7 @@ async function isBlacklisted(address: string): Promise<boolean> {
   "abnormal_activities": ["2023-06-15T10:30:00Z", "2023-07-22T14:45:00Z"],
   "abnormal_transactions": ["tx123", "tx456"],
   "last_checked_at": "2023-08-01T08:20:00Z",
+  "last_checked_blocks": 123456,
   "action": "warn" // block, warn, allow
 }
 ```

@@ -23,7 +23,8 @@ export default function BlacklistPage() {
         return;
       }
 
-      setBlacklist(data.addresses);
+      // 修复：API返回的是PaginatedResult结构，应该使用data.data而不是data.addresses
+      setBlacklist(data.data || []);
     } catch (err) {
       setError('网络错误，请稍后重试');
     } finally {

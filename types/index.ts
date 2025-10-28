@@ -1,3 +1,16 @@
+export interface Transaction {
+  hash: string;
+  from: string;
+  to: string;
+  value: string;
+  blockNumber: number;
+  timestamp: Date;
+  gasUsed: number;
+  gasPrice: string;
+  status: 'success' | 'failed';
+  input: string;
+}
+
 export interface RiskAddress {
   id: number;
   address: string;
@@ -7,6 +20,7 @@ export interface RiskAddress {
   abnormal_transactions: string[];
   created_at: Date;
   last_checked_at: Date;
+  last_checked_blocks: number;
 }
 
 export interface BlacklistedAddress {
@@ -26,6 +40,7 @@ export interface AddressCheckResult {
   abnormal_activities?: Date[];
   abnormal_transactions?: string[];
   last_checked_at?: Date;
+  last_checked_blocks?: number;
   blacklisted_at?: Date;
   added_by?: 'manual' | 'auto';
   reason?: string;

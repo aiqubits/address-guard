@@ -42,23 +42,26 @@ export class AIService {
       // 根据不同的AI模型调整提示词
       let prompt: string;
         // DeepSeek模型的提示词
-      prompt = `作为区块链安全专家，请分析以下交易历史记录并评估地址风险：
+      prompt = `As a senior blockchain security expert, you need to analyze the following transaction history and assess address risks:
 
 ${transactionsDescription}
 
-分析要点：
-1. 交易频率与金额异常
-2. 与已知高风险地址的交互
-3. 资金流向的可疑模式
-4. 合约交互的异常行为
+Analysis points:
+1. Abnormal transaction frequency and amount
+2. Interaction with known high-risk addresses
+3. Suspicious patterns of fund flow
+4. Abnormal behavior in contract interaction
 
-评分标准：
-- 如果存在明确的高风险活动证据（如参与诈骗、洗钱或与已知恶意地址频繁交互等）：10分
-- 无明显异常：0分
-- 可疑但证据不足：4分
+Scoring standard:
+- If there are clear high-risk activity evidences (e.g., participating in scams, money laundering, or frequent interaction with known malicious addresses): 10 points
+- No obvious exceptions: 0 points
+- Suspicious but insufficient evidence: 4 points
 
-请只返回0、4或10中的一个数字作为评分。`;
+Your response should be a JSON string in the following format:
+  \n{{\"risk_score\": \"0-10\", \"explanation\": \"Detailed explanation of the risk assessment\"}}
 
+Where risk_score can only be one of the following values: 0, 4, or 10. explanation is a detailed explanation of the risk assessment based on the risk_score.`;
+      console.log('Prompt:', prompt);
       // 调用AI API
       const completion = await this.openai.chat.completions.create({
         model: this.model,
@@ -69,16 +72,109 @@ ${transactionsDescription}
           },
         ],
         stream: false,
-        max_tokens: 10, // 限制输出长度，因为我们只需要一个数字
+        // max_tokens: 10, // 限制输出长度，因为我们只需要一个数字
       });
-
+        console.log('AI Response:', completion.choices[0].message.content);
       // 解析AI返回的分数
       const aiResponse = completion.choices[0].message.content?.trim();
-      const score = parseInt(aiResponse || '0');
+
+      // 尝试解析JSON字符串
+      let riskScore = 0;
+      let explanation = '';
+
+      try {
+        // 提取JSON内容，处理可能的Markdown代码块
+        let jsonContent = aiResponse || '{}';
+        
+        // 如果响应包含Markdown代码块，提取其中的JSON内容
+        if (jsonContent.includes('```json')) {
+          const start = jsonContent.indexOf('```json') + 7;
+          const end = jsonContent.indexOf('```', start);
+          if (end > start) {
+            jsonContent = jsonContent.substring(start, end).trim();
+          } else {
+            // 如果没有找到结束标记，取从开始到末尾的内容
+            jsonContent = jsonContent.substring(start).trim();
+          }
+        } else if (jsonContent.includes('```')) {
+          // 处理没有指定语言标记的代码块
+          const start = jsonContent.indexOf('```') + 3;
+          const end = jsonContent.indexOf('```', start);
+          if (end > start) {
+            jsonContent = jsonContent.substring(start, end).trim();
+          } else {
+            // 如果没有找到结束标记，取从开始到末尾的内容
+            jsonContent = jsonContent.substring(start).trim();
+          }
+        }
+        
+        // console.log('Extracted JSON content:', jsonContent);
+        
+        // 尝试直接解析JSON
+        try {
+          const jsonResponse = JSON.parse(jsonContent);
+          riskScore = parseInt(jsonResponse.risk_score) || 0;
+          explanation = jsonResponse.explanation || '';
+        } catch (directParseError) {
+          // 如果直接解析失败，尝试修复JSON
+          console.log('Direct JSON parse failed, attempting to fix JSON');
+          
+          // 尝试补全不完整的JSON
+          if (jsonContent.includes('"risk_score":') && !jsonContent.includes('"risk_score": "')) {
+            // 如果有risk_score但没有值，添加默认值
+            jsonContent = jsonContent.replace('"risk_score":', '"risk_score": "0"');
+          }
+          
+          // 如果JSON不完整，尝试补全
+          if (jsonContent.startsWith('{') && !jsonContent.endsWith('}')) {
+            // 检查是否以逗号或引号结尾
+            if (jsonContent.endsWith(',') || jsonContent.endsWith('"')) {
+              jsonContent = jsonContent.slice(0, -1);
+            }
+            jsonContent += '}';
+          }
+          
+          // 尝试添加缺失的引号
+          if (jsonContent.includes('"risk_score":') && !jsonContent.includes('"risk_score": "')) {
+            jsonContent = jsonContent.replace('"risk_score":', '"risk_score": "0"');
+          }
+          
+          // 尝试修复常见的JSON格式问题
+          if (jsonContent.includes('"risk_score": "') && !jsonContent.includes('"risk_score": "0"') && 
+              !jsonContent.includes('"risk_score": "4"') && !jsonContent.includes('"risk_score": "10"')) {
+            // 如果有risk_score但没有有效值，添加默认值
+            jsonContent = jsonContent.replace(/"risk_score":\s*"[^"]*"/, '"risk_score": "0"');
+          }
+          
+          // 再次尝试解析
+          try {
+            const jsonResponse = JSON.parse(jsonContent);
+            riskScore = parseInt(jsonResponse.risk_score) || 0;
+            explanation = jsonResponse.explanation || '';
+          } catch (fixParseError) {
+            console.log('Fixed JSON parse also failed, using regex extraction');
+            // 如果修复后的JSON仍然无法解析，使用正则表达式提取
+            const scoreMatch = jsonContent.match(/risk_score["\s]*:["\s]*(\d+)/);
+            if (scoreMatch) {
+              riskScore = parseInt(scoreMatch[1]);
+              console.log(`Extracted risk score from fixed JSON: ${riskScore}`);
+            }
+          }
+        }
+      } catch (error) {
+        console.error("Error parsing AI response JSON:", error);
+        
+        // 尝试从响应中直接提取数字
+        const scoreMatch = aiResponse?.match(/risk_score["\s]*:["\s]*(\d+)/);
+        if (scoreMatch) {
+          riskScore = parseInt(scoreMatch[1]);
+          console.log(`Extracted risk score from text: ${riskScore}`);
+        }
+      }
       
       // 确保返回的是有效的分数值
-      if ([0, 4, 10].includes(score)) {
-        return score;
+      if ([0, 4, 10].includes(riskScore)) {
+        return riskScore;
       }
       
       // 如果AI返回了意外的值，默认返回中等风险

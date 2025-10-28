@@ -1,106 +1,151 @@
 import { ethers } from 'ethers';
+import axios from 'axios';
+import { Transaction } from '../types';
 
-// 模拟交易数据类型
-export interface Transaction {
-  hash: string;
-  from: string;
-  to: string;
-  value: string;
-  timestamp: Date;
-  blockNumber: number;
-}
-
+// 模拟的区块链服务类
 export class BlockchainService {
   private provider: ethers.JsonRpcProvider;
-  private timeoutMs: number = 5000; // 5秒超时
 
-  constructor() {
-    const rpcUrl = process.env.BLOCKCHAIN_RPC_URL || "https://mainnet.infura.io/v3/YOUR_INFURA_PROJECT_ID";
-    this.provider = new ethers.JsonRpcProvider(rpcUrl);
+  constructor(rpcUrl?: string) {
+    // 使用环境变量中的RPC URL或默认URL
+    const defaultRpcUrl = process.env.BLOCKCHAIN_RPC_URL || 'https://sepolia.infura.io/v3/9aa3d95b3bc440fa88ea12eaa4456161';
+    this.provider = new ethers.JsonRpcProvider(defaultRpcUrl);
   }
 
-  // 获取地址余额（以太币）
-  async getBalance(address: string): Promise<number> {
+  /**
+   * 获取地址余额
+   */
+  async getBalance(address: string): Promise<string> {
     try {
-      // 添加超时处理
-      const balancePromise = this.provider.getBalance(address);
-      const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('Request timeout')), this.timeoutMs)
-      );
-      
-      const balance = await Promise.race([balancePromise, timeoutPromise]) as bigint;
-      return parseFloat(ethers.formatEther(balance));
+      const balance = await this.provider.getBalance(address);
+      return ethers.formatEther(balance);
     } catch (error) {
-      console.error("Error getting balance:", error);
-      // 在实际应用中，这里应该有更好的错误处理
-      return 0;
+      console.error('获取余额失败:', error);
+      throw new Error('无法获取地址余额');
     }
   }
 
-  // 获取地址的交易历史
-  async getTransactions(address: string, startDate?: Date): Promise<Transaction[]> {
-    try {
-      // 注意：在实际应用中，获取完整交易历史可能需要使用 Etherscan API 或其他服务
-      // 这里提供一个简化的模拟实现
-      
-      // 在实际应用中，这里应该调用区块链 API 获取交易历史
-      // 例如使用 Etherscan API:
-      // const apiKey = process.env.ETHERSCAN_API_KEY;
-      // const url = `https://api.etherscan.io/api?module=account&action=txlist&address=${address}&startblock=${startBlock}&endblock=${endBlock}&sort=desc&apikey=${apiKey}`;
-      
-      // 为了演示，我们返回一个模拟的交易列表
-      // 在实际应用中，应该替换为真实的 API 调用
-      const mockTransactions: Transaction[] = [
-        {
-          hash: "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
-          from: "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
-          to: "0x8ba1f109551bD432803012645Hac136c",
-          value: "0.5",
-          timestamp: new Date("2023-07-15T10:30:00Z"),
-          blockNumber: 17563210
-        },
-        {
-          hash: "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
-          from: "0x8ba1f109551bD432803012645Hac136c",
-          to: "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
-          value: "1.2",
-          timestamp: new Date("2023-07-10T14:45:00Z"),
-          blockNumber: 17559876
-        }
-      ];
+  /**
+   * 获取地址的交易记录
+   */
+  async getTransactions(address: string, startBlock: number = 1): Promise<Transaction[]> {
+    // 从环境变量获取配置
+    const apiUrl = process.env.BLOCKCHAIN_EXPLORER_API_URL;
+    const apiKey = process.env.BLOCKCHAIN_EXPLORER_API_KEY;
+    const chainId = process.env.CHAIN_ID || '1';
 
-      // 如果提供了开始日期，则过滤交易
-      if (startDate) {
-        return mockTransactions.filter(tx => tx.timestamp >= startDate);
+    if (!apiUrl || !apiKey) {
+      throw new Error('区块链 API 密钥未配置，请联系管理员');
+    }
+
+    // 验证地址格式
+    if (!ethers.isAddress(address)) {
+      throw new Error('无效的以太坊地址格式');
+    }
+
+    // 构建请求URL，检查是否已包含chainid参数
+    let url = apiUrl;
+    const hasChainId = apiUrl.includes('chainid=');
+    
+    if (hasChainId) {
+      url = `${apiUrl}&module=account&action=txlist&address=${address}&startblock=${startBlock}&endblock=99999999&sort=desc&apikey=${apiKey}`;
+    } else {
+      url = `${apiUrl}?chainid=${chainId}&module=account&action=txlist&address=${address}&startblock=${startBlock}&endblock=99999999&sort=desc&apikey=${apiKey}`;
+    }
+
+    console.log('Request URL:', url);
+
+    try {
+      console.log('获取交易数据中...');
+      
+      const data = await this.makeHttpRequest(url);
+      
+      // 检查API响应状态
+      if (data.status !== '1') {
+        throw new Error(`获取交易数据失败: ${data.message || '未知错误'}`);
       }
 
-      return mockTransactions;
-    } catch (error) {
-      console.error("Error getting transactions:", error);
-      return [];
-    }
-  }
+      // 转换为我们的Transaction格式
+      const transactions: Transaction[] = data.result.map((tx: any) => ({
+        hash: tx.hash,
+        from: tx.from,
+        to: tx.to || '',
+        value: ethers.formatEther(tx.value),
+        blockNumber: parseInt(tx.blockNumber),
+        timestamp: parseInt(tx.timeStamp) * 1000, // 转换为毫秒
+        gasUsed: parseInt(tx.gasUsed),
+        gasPrice: tx.gasPrice ? ethers.formatUnits(tx.gasPrice, 'gwei') : '0',
+        status: tx.isError === '0' ? 'success' : 'failed',
+        input: tx.input,
+      }));
 
-  // 检查地址是否为合约地址
-  async isContract(address: string): Promise<boolean> {
-    try {
-      // 添加超时处理
-      const codePromise = this.provider.getCode(address);
-      const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('Request timeout')), this.timeoutMs)
-      );
+      console.log(`成功获取 ${transactions.length} 条交易记录`);
+      return transactions;
+    } catch (error) {
+      console.error('获取交易数据失败:', error);
       
-      const code = await Promise.race([codePromise, timeoutPromise]) as string;
-      return code !== '0x';
-    } catch (error) {
-      console.error("Error checking if address is contract:", error);
-      return false;
+      // 根据错误类型提供更友好的错误信息
+      if ((error as Error).message.includes('ETIMEDOUT') || (error as Error).message.includes('timeout')) {
+        throw new Error('请求超时，网络连接不稳定，请稍后再试');
+      } else if ((error as Error).message.includes('ECONNRESET') || (error as Error).message.includes('ENOTFOUND')) {
+        throw new Error('网络连接失败，请检查网络连接后重试');
+      } else {
+        throw error;
+      }
     }
   }
 
-  // 确定地址类型
-  async determineAddressType(address: string): Promise<'wallet' | 'contract'> {
-    const isContract = await this.isContract(address);
-    return isContract ? 'contract' : 'wallet';
+  /**
+   * 发起HTTP请求的辅助方法
+   */
+  private async makeHttpRequest(url: string): Promise<any> {
+    try {
+      console.log('正在请求API:', url);
+      
+      const response = await axios.get(url, {
+        timeout: 1000000, // 1000秒超时
+        headers: {
+          'User-Agent': 'Address-Guard/1.0',
+          'Accept': 'application/json',
+          'Accept-Encoding': 'gzip, deflate',
+          'Connection': 'keep-alive',
+        }
+      });
+      
+      return response.data;
+    } catch (error) {
+      if (axios.isAxiosError(error)) {
+        if (error.code === 'ETIMEDOUT' || error.message.includes('timeout')) {
+          throw new Error('请求超时，网络连接不稳定，请稍后再试');
+        } else if (error.code === 'ECONNRESET' || error.code === 'ENOTFOUND') {
+          throw new Error('网络连接失败，请检查网络连接后重试');
+        } else {
+          throw new Error(`请求失败: ${error.message}`);
+        }
+      } else {
+        throw error;
+      }
+    }
+  }
+
+  /**
+   * 获取交易的详细信息
+   */
+  async getTransactionDetails(txHash: string): Promise<any> {
+    try {
+      const tx = await this.provider.getTransaction(txHash);
+      const receipt = await this.provider.getTransactionReceipt(txHash);
+      
+      return {
+        transaction: tx,
+        receipt: receipt
+      };
+    } catch (error) {
+      console.error('获取交易详情失败:', error);
+      throw new Error('无法获取交易详情');
+    }
   }
 }
+
+// 导出单例实例
+export const blockchainService = new BlockchainService();

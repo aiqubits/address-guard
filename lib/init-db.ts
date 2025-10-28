@@ -13,6 +13,7 @@ async function initDatabase() {
         abnormal_transactions TEXT, -- JSON array of transaction hashes
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         last_checked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        last_checked_blocks INTEGER NOT NULL DEFAULT 1
       )
     `);
 
